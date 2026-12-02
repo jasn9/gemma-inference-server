@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemma Inference Lab — Educational LLM Serving Workbench</title>
+  <meta name="description" content="Interactive playground to explore Gemma LLM inference: prefill vs decode, KV cache scaling, sampling distributions, SSE streaming, and continuous batching." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">G</span>
+        <div>
+          <h1 class="brand-title">Gemma Inference Lab</h1>
+          <p class="brand-subtitle" id="model-subtitle">Loading model metadata…</p>
+        </div>
+      </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="Inference Lab Workspaces">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="playground" id="tab-playground">Playground</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="batching" id="tab-batching">Continuous Batching</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="kvcache" id="tab-kvcache">KV Cache Lab</button>
+      </nav>
+
+      <div class="status-strip" aria-live="polite">
+        <span class="status-item"><span class="label">Batch</span> <strong id="hdr-batch">0/4</strong></span>
+        <span class="status-item"><span class="label">Queue</span> <strong id="hdr-queue">0</strong></span>
+        <span class="status-item"><span class="label">KV</span> <strong id="hdr-kv">0 KB</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- TAB 1: PLAYGROUND -->
+    <section class="tab-panel active" id="panel-playground" role="tabpanel" aria-labelledby="tab-playground">
+      <div class="playground-layout">
+        <div class="playground-main">
+          <div class="panel composer-panel">
+            <div class="panel-header">
+              <h2>Prompt &amp; Streaming Output</h2>
+              <div class="quick-prompts" aria-label="Example prompts">
+                <button type="button" class="chip" data-prompt="What is prefill vs decode in LLM inference?">Prefill vs Decode</button>
+                <button type="button" class="chip" data-prompt="How does the KV cache work?">KV Cache</button>
+                <button type="button" class="chip" data-prompt="What is continuous batching?">Continuous Batching</button>
+                <button type="button" class="chip" data-prompt="What is Grouped-Query Attention in Gemma?">Gemma GQA</button>
+                <button type="button" class="chip" data-prompt="How do temperature, top-k, and top-p sampling work?">Sampling</button>
+              </div>
+            </div>
+
+            <label class="sr-only" for="prompt-input">User prompt</label>
+            <textarea id="prompt-input" rows="3" placeholder="Ask a question to trace tokenization, prefill, KV-cached decode, and token probabilities…">What is prefill vs decode in LLM inference?</textarea>
+
+            <div class="composer-actions">
+              <div class="action-left">
+                <button type="button" class="btn btn-primary" id="btn-generate">Generate</button>
+                <button type="button" class="btn btn-secondary" id="btn-stop" disabled>Stop</button>
+                <button type="button" class="btn btn-ghost" id="btn-inspect-tokens">Inspect Gemma Template</button>
+              </div>
+              <span class="stream-state" id="stream-state">Ready</span>
+            </div>
+          </div>
+
+          <div class="panel template-panel hidden" id="template-panel">
+            <div class="panel-header">
+              <h3>Gemma Turn Template &amp; Prompt Tokens</h3>
+              <span class="mono-meta" id="template-token-count">0 tokens</span>
+            </div>
+            <pre class="code-box" id="template-raw"></pre>
+            <div class="token-ribbon" id="template-tokens"></div>
+          </div>
+
+          <div class="panel output-panel">
+            <div class="panel-header">
+              <h3>Generated Stream</h3>
+              <div class="legend">
+                <span class="legend-item"><span class="swatch prefill"></span>Prefill (1st token)</span>
+                <span class="legend-item"><span class="swatch decode"></span>Decode tokens</span>
+                <span class="hint-text">Click any token to inspect top-5 probabilities</span>
+              </div>
+            </div>
+
+            <div class="output-stream" id="output-stream">
+              <p class="empty-state">Run a prompt above to watch tokens stream live over Server-Sent Events (<code>POST /v1/chat/completions</code>).</p>
+            </div>
+
+            <div class="token-inspector hidden" id="token-inspector">
+              <div class="inspector-head">
+                <div>
+                  <span class="inspector-badge" id="insp-phase">DECODE</span>
+                  <strong class="mono" id="insp-token">""</strong>
+                  <span class="mono-meta" id="insp-meta">id=0 · 0.0% · 0.0 ms</span>
+                </div>
+                <button type="button" class="btn-link" id="btn-close-inspector">Close</button>
+              </div>
+              <div class="candidate-bars" id="insp-candidates"></div>
+            </div>
+          </div>
+
+          <div class="metrics-bar" id="request-metrics">
+            <div class="metric-cell">
+              <span class="metric-label">TTFT (Prefill)</span>
+              <span class="metric-value" id="m-ttft">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Avg ITL (Decode)</span>
+              <span class="metric-value" id="m-itl">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Throughput</span>
+              <span class="metric-value" id="m-tps">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Prompt / Output</span>
+              <span class="metric-value" id="m-tokens">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Total Time</span>
+              <span class="metric-value" id="m-total">—</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="playground-rail">
+          <div class="panel controls-panel">
+            <div class="panel-header">
+              <h3>Sampling &amp; Engine Controls</h3>
+            </div>
+
+            <div class="control-group">
+              <div class="control-row">
+                <label for="ctrl-temp">Temperature</label>
+                <output class="mono" id="val-temp">0.30</output>
+              </div>
+              <input type="range" id="ctrl-temp" min="0" max="1.5" step="0.05" value="0.30" />
+              <p class="control-note">0.00 = greedy argmax; higher flattens the distribution.</p>
+            </div>
+
+            <div class="control-group">
+              <div class="control-row">
+                <label for="ctrl-top-p">Top-P (Nucleus)</label>
+                <output class="mono" id="val-top-p">0.90</output>
+              </div>
+              <input type="range" id="ctrl-top-p" min="0.1" max="1.0" step="0.05" value="0.90" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-row">
+                <label for="ctrl-top-k">Top-K</label>
+                <output class="mono" id="val-top-k">40</output>
+              </div>
+              <input type="range" id="ctrl-top-k" min="1" max="100" step="1" value="40" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-row">
+                <label for="ctrl-max-tokens">Max Tokens</label>
+                <output class="mono" id="val-max-tokens">72</output>
+              </div>
+              <input type="range" id="ctrl-max-tokens" min="8" max="200" step="4" value="72" />
+            </div>
+
+            <div class="toggle-list">
+              <label class="toggle-item">
+                <input type="checkbox" id="ctrl-kv-cache" checked />
+                <span>
+                  <strong>Use KV Cache</strong>
+                  <small>Reuse past K/V tensors during decode</small>
+                </span>
+              </label>
+              <label class="toggle-item">
+                <input type="checkbox" id="ctrl-stream" checked />
+                <span>
+                  <strong>SSE Token Streaming</strong>
+                  <small>Push each token as soon as sampled</small>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel arch-panel">
+            <div class="panel-header">
+              <h3>Loaded Gemma Architecture</h3>
+            </div>
+            <dl class="spec-list" id="arch-specs">
+              <dt>Model</dt><dd id="spec-name">—</dd>
+              <dt>Backend</dt><dd id="spec-mode">—</dd>
+              <dt>Parameters</dt><dd id="spec-params">—</dd>
+              <dt>Layers / Dim</dt><dd id="spec-layers">—</dd>
+              <dt>GQA Heads</dt><dd id="spec-heads">—</dd>
+              <dt>Device / Dtype</dt><dd id="spec-device">—</dd>
+            </dl>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: CONTINUOUS BATCHING -->
+    <section class="tab-panel" id="panel-batching" role="tabpanel" aria-labelledby="tab-batching">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Continuous (Iteration-Level) Batching Simulator</h2>
+            <p class="section-desc">Submit N concurrent requests with mixed output lengths into a bounded batch pool. Watch shorter sequences finish, release their KV caches immediately, and admit queued requests on the very next decode iteration.</p>
+          </div>
+          <div class="inline-controls">
+            <label for="batch-concurrency">Concurrent Requests</label>
+            <select id="batch-concurrency">
+              <option value="4">4 requests</option>
+              <option value="6" selected>6 requests</option>
+              <option value="8">8 requests</option>
+            </select>
+            <button type="button" class="btn btn-primary" id="btn-run-batch">Launch Concurrent Burst</button>
+          </div>
+        </div>
+
+        <div class="metrics-bar compact" id="batch-summary">
+          <div class="metric-cell"><span class="metric-label">Max Batch Slots</span><span class="metric-value" id="b-max-slots">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Wall Time</span><span class="metric-value" id="b-wall">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Total Tokens</span><span class="metric-value" id="b-tokens">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Aggregate Throughput</span><span class="metric-value" id="b-tps">—</span></div>
+        </div>
+
+        <div class="batch-grid">
+          <div>
+            <h3 class="subhead">Request Lifecycle Timeline (Wait → Prefill → Batched Decode)</h3>
+            <div class="gantt-container" id="batch-gantt">
+              <p class="empty-state">Launch a burst above to inspect queue wait times, prefill admission, and immediate slot eviction.</p>
+            </div>
+          </div>
+          <div>
+            <h3 class="subhead">Scheduler Iteration Trace</h3>
+            <div class="trace-table-wrap">
+              <table class="trace-table">
+                <thead>
+                  <tr>
+                    <th>Step</th>
+                    <th>Phase</th>
+                    <th>Batch</th>
+                    <th>Active Requests</th>
+                    <th>Queue</th>
+                    <th>Duration</th>
+                  </tr>
+                </thead>
+                <tbody id="batch-trace-body">
+                  <tr><td colspan="6" class="empty-cell">No batch trace yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: KV CACHE LAB -->
+    <section class="tab-panel" id="panel-kvcache" role="tabpanel" aria-labelledby="tab-kvcache">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>KV Cache Scaling Lab: O(1) vs O(t) Per-Token Decode</h2>
+            <p class="section-desc">Runs the exact same prompt greedily (<code>temperature=0</code>) with KV caching enabled and disabled, proving numerical equivalence while measuring per-step latency growth.</p>
+          </div>
+          <div class="inline-controls">
+            <label for="kv-tokens">Generate Tokens</label>
+            <select id="kv-tokens">
+              <option value="24">24 tokens</option>
+              <option value="40" selected>40 tokens</option>
+              <option value="64">64 tokens</option>
+            </select>
+            <button type="button" class="btn btn-primary" id="btn-run-kv">Run KV Benchmark</button>
+          </div>
+        </div>
+
+        <div class="kv-prompt-row">
+          <label for="kv-prompt">Benchmark Prompt</label>
+          <input type="text" id="kv-prompt" value="Explain how the KV cache works in LLM inference." />
+        </div>
+
+        <div class="metrics-bar compact">
+          <div class="metric-cell"><span class="metric-label">With KV Cache</span><span class="metric-value accent-teal" id="kv-on-ms">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Without KV Cache</span><span class="metric-value accent-rust" id="kv-off-ms">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Speedup</span><span class="metric-value" id="kv-speedup">—</span></div>
+          <div class="metric-cell"><span class="metric-label">Output Equivalence</span><span class="metric-value" id="kv-match">—</span></div>
+          <div class="metric-cell"><span class="metric-label">KV Cache Memory</span><span class="metric-value" id="kv-mem">—</span></div>
+        </div>
+
+        <div class="chart-box" id="kv-chart-box">
+          <p class="empty-state">Run the benchmark to plot per-step decode latency with and without KV caching.</p>
+        </div>
+
+        <div class="kv-formula-box hidden" id="kv-formula-box">
+          <strong>KV Cache Memory Formula:</strong> <code id="kv-formula-text"></code>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
