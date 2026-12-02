@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "gemma-inference-server"
 version = "0.1.0"
 description = "Educational LLM inference server implementing prefill, KV-cached decode, sampling, continuous batching, and OpenAI-compatible SSE streaming for Gemma models."
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.3.0",

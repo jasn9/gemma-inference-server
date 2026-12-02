@@ -1,0 +1,17 @@
+[package]
+name = "gemma-server-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Educational Rust LLM inference server implementing prefill, KV-cached decode, sampling, continuous batching, and OpenAI-compatible SSE streaming for Gemma models."
+
+[dependencies]
+axum = "0.8"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-stream = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

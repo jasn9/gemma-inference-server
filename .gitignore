@@ -7,3 +7,5 @@ dist/
 build/
 .env
 checkpoints/
+cpp/build/
+rust/target/

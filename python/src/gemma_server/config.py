@@ -13,7 +13,7 @@ from typing import Literal
 
 ModelMode = Literal["tiny-gemma", "huggingface"]
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_TINY_CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints" / "tiny-gemma"
 
 

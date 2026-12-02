@@ -27,7 +27,7 @@ from gemma_server.engine.sampler import SamplingParams
 from gemma_server.engine.scheduler import ContinuousBatchingEngine, InferenceRequest
 from gemma_server.model.loader import InferenceBackend, load_backend
 
-WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+WEB_DIR = Path(__file__).resolve().parents[4] / "web"
 
 DEFAULT_BATCH_PROMPTS = [
     ("What is prefill vs decode in LLM inference?", 48),
